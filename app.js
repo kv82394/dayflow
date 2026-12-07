@@ -13,6 +13,17 @@
   const uid = () => Math.random().toString(36).slice(2, 9);
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const mins = (m) => (m >= 60 ? `${Math.floor(m / 60)}h${m % 60 ? ' ' + (m % 60) + 'm' : ''}` : `${m}m`);
+  const pad = (n) => String(n).padStart(2, '0');
+  const toMin = (t) => { if (!t) return null; const [h, m] = t.split(':').map(Number); return h * 60 + m; };
+  // Bedtime as minutes from the start of its day. A clock time earlier than that day's
+  // wake-up (or before noon if wake-up isn't logged) means it was after midnight.
+  const bedAbs = (d) => {
+    const L = S.log[d] || {}, b = toMin(L.bed), w = toMin(L.wake);
+    if (b == null) return null;
+    return (w != null ? b <= w : b < 720) ? b + 1440 : b;
+  };
+  const clock = (m) => { m = ((Math.round(m) % 1440) + 1440) % 1440; const h = Math.floor(m / 60); return `${h % 12 || 12}:${pad(m % 60)} ${h < 12 ? 'AM' : 'PM'}`; };
+  const HCOLORS = ['#0f766e', '#2563eb', '#d97706', '#7c3aed', '#db2777', '#16a34a', '#0891b2', '#dc2626'];
 
   // ---------- default data ----------
   const topics = (arr) => arr.map((t) => ({ id: uid(), t, done: false }));
@@ -37,7 +48,7 @@
         topics: topics(['C# fundamentals', 'LINQ', 'async / await & Tasks', 'DI in ASP.NET Core', 'Middleware pipeline', 'Web API & minimal APIs', 'EF Core', 'Memory, GC & Span<T>', 'Auth & Identity']) },
     ],
     todos: [],
-    log: {}, // { 'YYYY-MM-DD': { h: {habitId: 1}, m: {trackId: minutes} } }
+    log: {}, // { 'YYYY-MM-DD': { h: {habitId: 1}, hm: {habitId: minutes}, m: {trackId: minutes}, wake: 'HH:MM', bed: 'HH:MM' } }
   });
 
   // ---------- state ----------
@@ -69,6 +80,32 @@
     while (peek(d).m[id] > 0) { n++; d = addDays(d, -1); }
     return n;
   }
+  // Sleep for day d = bedtime logged on d-1 → wake-up logged on d.
+  function sleepFor(d) {
+    const w = toMin(peek(d).wake), b = bedAbs(addDays(d, -1));
+    if (w == null || b == null) return null;
+    const s = w + 1440 - b;
+    return s > 0 && s < 20 * 60 ? s : null;
+  }
+  // Awake time on day d = wake-up → bedtime (or → now, for today before bedtime is logged).
+  function awakeSpan(d) {
+    const L = peek(d), w = toMin(L.wake);
+    if (w == null) return null;
+    let e = bedAbs(d);
+    if (e == null) {
+      if (d !== today()) return null;
+      const n = new Date(); e = n.getHours() * 60 + n.getMinutes();
+    }
+    return e > w ? e - w : null;
+  }
+  function dayBreakdown(d) {
+    const L = peek(d);
+    const routine = S.habits.map((h) => ({ label: `${h.emoji} ${h.name}`, min: L.hm?.[h.id] || 0, c: 'var(--c-routine)' })).filter((x) => x.min);
+    const learning = S.tracks.map((t) => ({ label: `${t.emoji} ${t.name}`, min: L.m[t.id] || 0, c: 'var(--c-learn)' })).filter((x) => x.min);
+    const r = routine.reduce((a, x) => a + x.min, 0), l = learning.reduce((a, x) => a + x.min, 0);
+    const sleep = sleepFor(d), awake = awakeSpan(d);
+    return { items: [...routine, ...learning].sort((a, b) => b.min - a.min), r, l, sleep, awake, other: awake != null ? Math.max(0, awake - r - l) : null };
+  }
   const trackTotal = (id) => Object.values(S.log).reduce((a, l) => a + (l.m?.[id] || 0), 0);
   const trackRange = (id, from, n) => { let s = 0; for (let i = 0; i < n; i++) s += peek(addDays(from, -i)).m[id] || 0; return s; };
 
@@ -95,6 +132,66 @@
   }
   const trackOptions = (sel = '') => `<option value="">No tag</option>` + S.tracks.map((t) => `<option value="${t.id}" ${sel === t.id ? 'selected' : ''}>${t.emoji} ${esc(t.name)}</option>`).join('');
 
+  function sleepMetaHtml(d) {
+    const L = peek(d), sl = sleepFor(d), aw = awakeSpan(d);
+    const parts = [];
+    parts.push(sl != null ? `😴 Slept <b>${mins(sl)}</b>` : `😴 Sleep shows once you log the previous night's bedtime and this morning's wake-up`);
+    if (aw != null) parts.push(`☀️ Awake <b>${mins(aw)}</b>${!L.bed && d === today() ? ' so far' : ''}`);
+    return parts.join(' · ');
+  }
+  function breakdownHtml(d) {
+    const B = dayBreakdown(d);
+    const segs = [['😴 Sleep', B.sleep || 0, 'var(--c-sleep)'], ['🧘 Routine', B.r, 'var(--c-routine)'], ['📚 Learning', B.l, 'var(--c-learn)'], ['⏳ Untracked', B.other || 0, 'var(--c-other)']]
+      .filter((s) => s[1] > 0);
+    if (!segs.length) return '<div class="empty">Log your wake-up time and tap ⏱ on a habit to see where your day goes.</div>';
+    const maxItem = Math.max(1, ...B.items.map((x) => x.min));
+    const hint = B.awake == null ? 'Add your wake-up time to see your untracked hours too.'
+      : !peek(d).bed && d === today() ? 'Awake time counts up to now until you log bedtime.' : '';
+    return `<div class="daybar">${segs.map((s) => `<i style="flex:${s[1]};background:${s[2]}" title="${s[0]}: ${mins(s[1])}"></i>`).join('')}</div>
+      <div class="legend daylegend">${segs.map((s) => `<span><i style="background:${s[2]}"></i>${s[0]} <b>${mins(s[1])}</b></span>`).join('')}</div>
+      ${B.items.length ? `<div class="breakdown">${B.items.map((x) => `<div class="bd-row">
+        <span class="bd-lbl">${esc(x.label)}</span>
+        <span class="bd-bar"><i style="width:${(x.min / maxItem) * 100}%;background:${x.c}"></i></span>
+        <b>${mins(x.min)}</b></div>`).join('')}</div>` : ''}
+      ${hint ? `<div class="hint">${hint}</div>` : ''}`;
+  }
+  function refreshTimeBits() {
+    const m = $('#sleepMeta'), b = $('#dayBreak');
+    if (m) m.innerHTML = sleepMetaHtml(ui.date);
+    if (b) b.innerHTML = breakdownHtml(ui.date);
+  }
+
+  function openSheet(id) {
+    const h = S.habits.find((x) => x.id === id);
+    if (!h) return;
+    const cur = peek(ui.date).hm?.[id] || '';
+    const el = $('#sheet');
+    el.innerHTML = `<form class="sheet card" data-form="habit-time" data-id="${id}">
+      <div class="sheet-title">${h.emoji} How long did you do ${esc(h.name)}?</div>
+      <div class="sub">${esc(dateLabel(ui.date))}${cur ? ` · logged ${mins(cur)}` : ''}</div>
+      <div class="chips">${[5, 10, 15, 20, 30, 45, 60, 90].map((n) => `<button type="button" class="chip ${cur == n ? 'on' : ''}" data-act="sheet-chip" data-id="${id}" data-n="${n}">${mins(n)}</button>`).join('')}</div>
+      <div class="sheet-row">
+        <input type="number" id="sheetMin" name="min" min="0" max="900" inputmode="numeric" placeholder="Or type minutes" value="${cur}" />
+        <button class="btn primary">Save</button>
+      </div>
+      <div class="sheet-row">
+        ${cur ? `<button type="button" class="btn danger" data-act="sheet-clear" data-id="${id}">Clear time</button>` : ''}
+        <span style="flex:1"></span>
+        <button type="button" class="btn" data-act="sheet-close">Cancel</button>
+      </div>
+    </form>`;
+    el.hidden = false;
+  }
+  const closeSheet = () => { const el = $('#sheet'); el.hidden = true; el.innerHTML = ''; };
+  function setHabitTime(id, n) {
+    const L = day(ui.date);
+    L.hm ||= {};
+    if (n > 0) { L.hm[id] = n; L.h[id] = 1; } else delete L.hm[id];
+    closeSheet(); commit();
+    const h = S.habits.find((x) => x.id === id);
+    if (n > 0 && h) toast(`${h.name}: ${mins(n)} logged`);
+  }
+
   // ---------- views ----------
   function renderToday() {
     const d = ui.date, L = peek(d);
@@ -103,6 +200,15 @@
     const learnMin = S.tracks.reduce((a, t) => a + (L.m[t.id] || 0), 0);
     const goalMin = S.tracks.reduce((a, t) => a + (t.goal || 0), 0);
     const pct = total ? Math.round((done / total) * 100) : 0;
+    const routineMin = S.habits.reduce((a, h) => a + (L.hm?.[h.id] || 0), 0);
+    const isToday = d === today();
+    const timeField = (k, icon, label) => `<div class="tf">
+        <span class="tf-lbl">${icon} ${label}</span>
+        <span class="tf-row">
+          <input type="time" value="${L[k] || ''}" data-change="${k}" aria-label="${label}" />
+          ${isToday ? `<button class="pill" data-act="stamp" data-k="${k}">Now</button>` : ''}
+        </span>
+      </div>`;
     const dueTodos = S.todos.filter((t) => !t.done && (t.due === d || (d === today() && t.due && t.due < d) || (!t.due && d === today())))
       .sort((a, b) => (b.prio === 'high') - (a.prio === 'high'));
 
@@ -111,18 +217,34 @@
         <div class="ring" style="--p:${pct}"><b>${pct}%</b></div>
         <div class="meta">
           <strong>${done === total && total ? 'All habits done 🎉' : `${done} of ${total} habits done`}</strong>
+          ${routineMin ? `<span>🧘 ${mins(routineMin)} on routine</span>` : ''}
           <span>📚 ${mins(learnMin)} learning${goalMin ? ` of ${mins(goalMin)} goal` : ''}</span>
           <span>✅ ${dueTodos.length} open todo${dueTodos.length === 1 ? '' : 's'}</span>
         </div>
       </div>
 
-      <h2>Daily routine</h2>
+      <h2>Sleep & wake</h2>
+      <div class="card time-card">
+        ${timeField('wake', '☀️', 'Woke up')}
+        ${timeField('bed', '🌙', 'Went to bed')}
+        <div class="tf-meta" id="sleepMeta">${sleepMetaHtml(d)}</div>
+      </div>
+
+      <h2>Daily routine <span class="h-note">tap ⏱ to log time</span></h2>
       <div class="habits">
-        ${S.habits.map((h) => `
-          <button class="habit ${L.h[h.id] ? 'done' : ''}" data-act="habit" data-id="${h.id}">
-            <span class="emo">${h.emoji}</span>
-            <span><span class="nm">${esc(h.name)}</span><span class="st">🔥 ${habitStreak(h.id)} day streak</span></span>
-          </button>`).join('') || '<div class="empty">No habits yet — add some in Stats → Manage.</div>'}
+        ${S.habits.map((h) => {
+          const m = L.hm?.[h.id] || 0;
+          return `<div class="habit ${L.h[h.id] ? 'done' : ''}">
+            <button class="habit-main" data-act="habit" data-id="${h.id}">
+              <span class="emo">${h.emoji}</span>
+              <span class="nm">${esc(h.name)}</span>
+            </button>
+            <div class="habit-foot">
+              <span class="st">🔥 ${habitStreak(h.id)}d streak</span>
+              <button class="habit-time ${m ? 'on' : ''}" data-act="habit-time" data-id="${h.id}" aria-label="Log time for ${esc(h.name)}">⏱ ${m ? mins(m) : 'time'}</button>
+            </div>
+          </div>`;
+        }).join('') || '<div class="empty">No habits yet — add some in Stats → Manage.</div>'}
       </div>
 
       <h2>Learning <button class="link" data-act="tab" data-tab="learn">Topics ›</button></h2>
@@ -143,6 +265,9 @@
           </div>`;
         }).join('') || '<div class="empty">No learning tracks yet.</div>'}
       </div>
+
+      <h2>Where your time went</h2>
+      <div class="card pad" id="dayBreak">${breakdownHtml(d)}</div>
 
       <h2>Todos ${d === today() ? '· today & overdue' : '· due ' + esc(dateLabel(d))}<button class="link" data-act="tab" data-tab="todos">All ›</button></h2>
       <div class="card">
@@ -243,8 +368,22 @@
     const totalHabitDays = days.reduce((a, d) => a + S.habits.filter((h) => peek(d).h[h.id]).length, 0);
     const consistency = S.habits.length ? Math.round((totalHabitDays / (S.habits.length * N)) * 100) : 0;
     const week = Array.from({ length: 7 }, (_, i) => addDays(t0, i - 6));
-    const weekTotals = week.map((d) => S.tracks.reduce((a, t) => a + (peek(d).m[t.id] || 0), 0));
-    const maxW = Math.max(60, ...weekTotals);
+    const avg = (arr) => (arr.length ? arr.reduce((a, x) => a + x, 0) / arr.length : null);
+    const avgSleep = avg(week.map(sleepFor).filter((x) => x != null));
+    const avgWake = avg(week.map((d) => toMin(peek(d).wake)).filter((x) => x != null));
+    const avgBed = avg(week.map(bedAbs).filter((x) => x != null));
+    const routineWeek = week.reduce((a, d) => a + S.habits.reduce((b, h) => b + (peek(d).hm?.[h.id] || 0), 0), 0);
+
+    // Stacked 7-day bar chart. segs(d) → [{min, color, name}]
+    const stackChart = (segs, floor, sub) => {
+      const data = week.map(segs), tot = data.map((s) => s.reduce((a, x) => a + x.min, 0));
+      const max = Math.max(floor, ...tot);
+      return `<div class="chart">${week.map((d, i) => `<div class="col">
+          <span class="v">${tot[i] ? mins(tot[i]) : ''}</span>
+          <div class="stack" style="height:${(tot[i] / max) * 100}%">${data[i].filter((x) => x.min).map((x) => `<i style="height:${(x.min / tot[i]) * 100}%;background:${x.color}" title="${esc(x.name)}: ${mins(x.min)}"></i>`).join('')}</div>
+        </div>`).join('')}</div>
+        <div class="chart-x">${week.map((d) => `<span>${parse(d).toLocaleDateString(undefined, { weekday: 'short' })}${sub ? `<small>${sub(d) || '·'}</small>` : ''}</span>`).join('')}</div>`;
+    };
     const allLearn = S.tracks.reduce((a, t) => a + trackTotal(t.id), 0);
     const best = Math.max(0, ...S.habits.map((h) => habitStreak(h.id)));
 
@@ -255,6 +394,20 @@
         <div class="card"><b>${consistency}%</b><span>habit consistency · 28d</span></div>
         <div class="card"><b>🔥 ${best}</b><span>best current streak</span></div>
         <div class="card"><b>${(allLearn / 60).toFixed(1)}h</b><span>total learning</span></div>
+        <div class="card"><b>${avgSleep != null ? mins(Math.round(avgSleep)) : '—'}</b><span>😴 avg sleep · 7d</span></div>
+        <div class="card"><b>${avgWake != null ? clock(avgWake) : '—'}</b><span>☀️ avg wake-up</span></div>
+        <div class="card"><b>${avgBed != null ? clock(avgBed) : '—'}</b><span>🌙 avg bedtime</span></div>
+      </div>
+
+      <h2>Sleep · last 7 days <span class="h-note">wake-up below</span></h2>
+      <div class="card">
+        ${stackChart((d) => [{ min: sleepFor(d) || 0, color: 'var(--c-sleep)', name: 'Sleep' }], 480, (d) => { const w = toMin(peek(d).wake); return w == null ? '' : clock(w).replace(' ', '').toLowerCase(); })}
+      </div>
+
+      <h2>Routine time · last 7 days <span class="h-note">${mins(routineWeek)} total</span></h2>
+      <div class="card">
+        ${stackChart((d) => S.habits.map((h, i) => ({ min: peek(d).hm?.[h.id] || 0, color: HCOLORS[i % HCOLORS.length], name: h.name })), 60)}
+        <div class="legend">${S.habits.map((h, i) => `<span><i style="background:${HCOLORS[i % HCOLORS.length]}"></i>${esc(h.name)}</span>`).join('')}</div>
       </div>
 
       <h2>Habits · last 4 weeks</h2>
@@ -268,15 +421,7 @@
 
       <h2>Learning · last 7 days</h2>
       <div class="card">
-        <div class="chart">
-          ${week.map((d, i) => `<div class="col">
-            <span class="v">${weekTotals[i] ? mins(weekTotals[i]) : ''}</span>
-            <div class="stack" style="height:${(weekTotals[i] / maxW) * 100}%">
-              ${S.tracks.map((t) => { const m = peek(d).m[t.id] || 0; return m ? `<i style="height:${(m / weekTotals[i]) * 100}%;background:${t.color}" title="${esc(t.name)}: ${mins(m)}"></i>` : ''; }).join('')}
-            </div>
-          </div>`).join('')}
-        </div>
-        <div class="chart-x">${week.map((d) => `<span>${parse(d).toLocaleDateString(undefined, { weekday: 'short' })}</span>`).join('')}</div>
+        ${stackChart((d) => S.tracks.map((t) => ({ min: peek(d).m[t.id] || 0, color: t.color, name: t.name })), 60)}
         <div class="legend">${S.tracks.map((t) => `<span><i style="background:${t.color}"></i>${esc(t.name)}</span>`).join('')}</div>
       </div>
 
@@ -333,6 +478,7 @@
   document.addEventListener('click', (e) => {
     const tabBtn = e.target.closest('.tabbar button');
     if (tabBtn) { ui.tab = tabBtn.dataset.tab; try { localStorage.setItem('dayflow.tab', ui.tab); } catch {} render(); window.scrollTo(0, 0); return; }
+    if (e.target.id === 'sheet') { closeSheet(); return; }
     const el = e.target.closest('[data-act]');
     if (!el) return;
     const { act, id } = el.dataset;
@@ -344,9 +490,21 @@
       case 'tab': ui.tab = el.dataset.tab; render(); window.scrollTo(0, 0); break;
       case 'habit': {
         const L = day(ui.date);
-        if (L.h[id]) delete L.h[id]; else { L.h[id] = 1; if (navigator.vibrate) navigator.vibrate(10); }
+        if (L.h[id]) { delete L.h[id]; if (L.hm) delete L.hm[id]; } else { L.h[id] = 1; if (navigator.vibrate) navigator.vibrate(10); }
         const all = S.habits.every((h) => L.h[h.id]);
         commit(); if (all && L.h[id]) toast('All habits done for the day 🎉');
+        break;
+      }
+      case 'habit-time': openSheet(id); break;
+      case 'sheet-chip': setHabitTime(id, Number(el.dataset.n)); break;
+      case 'sheet-clear': setHabitTime(id, 0); break;
+      case 'sheet-close': closeSheet(); break;
+      case 'stamp': {
+        const n = new Date(), k = el.dataset.k;
+        // Tapping "Went to bed" just after midnight belongs to the previous day's night.
+        const d = k === 'bed' && n.getHours() < 5 ? addDays(today(), -1) : ui.date;
+        day(d)[k] = `${pad(n.getHours())}:${pad(n.getMinutes())}`;
+        commit(); toast(`${k === 'wake' ? 'Wake-up' : 'Bedtime'} set to ${clock(n.getHours() * 60 + n.getMinutes())}`);
         break;
       }
       case 'learn-add': {
@@ -382,6 +540,7 @@
     if (!f) return;
     e.preventDefault();
     const v = Object.fromEntries(new FormData(f));
+    if (f.dataset.form === 'habit-time') { setHabitTime(f.dataset.id, Math.max(0, Math.round(Number(v.min) || 0))); return; }
     switch (f.dataset.form) {
       case 'quick-todo': if (v.text.trim()) S.todos.push({ id: uid(), text: v.text.trim(), due: ui.date, done: false, created: Date.now() }); break;
       case 'todo': if (v.text.trim()) S.todos.push({ id: uid(), text: v.text.trim(), due: v.due || null, track: v.track || null, prio: v.prio, done: false, created: Date.now() }); break;
@@ -398,6 +557,13 @@
     const el = e.target.closest('[data-change]');
     if (!el) return;
     const { change, id } = el.dataset;
+    if (change === 'wake' || change === 'bed') {
+      // Save without a full re-render so the time picker keeps focus while editing.
+      const L = day(ui.date);
+      if (el.value) L[change] = el.value; else delete L[change];
+      save(); refreshTimeBits();
+      return;
+    }
     if (change === 'goal') { const t = S.tracks.find((x) => x.id === id); if (t) t.goal = Math.max(0, Number(el.value) || 0); }
     if (change === 'habit-name') { const h = S.habits.find((x) => x.id === id); if (h && el.value.trim()) h.name = el.value.trim(); }
     if (change === 'habit-emoji') { const h = S.habits.find((x) => x.id === id); if (h && el.value.trim()) h.emoji = el.value.trim(); }
@@ -413,6 +579,8 @@
     } catch { toast('That file is not a DayFlow backup'); }
     e.target.value = '';
   });
+
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#sheet').hidden) closeSheet(); });
 
   // Roll over to the new day if the app stays open past midnight
   let lastDay = today();
