@@ -544,6 +544,7 @@
       }
       case 'habit-time': openSheet(id); break;
       case 'screen-time': openSheet(SCREEN); break;
+      case 'install': install(); break;
       case 'sheet-chip': setHabitTime(id, Number(el.dataset.n)); break;
       case 'sheet-clear': setHabitTime(id, 0); break;
       case 'sheet-close': closeSheet(); break;
@@ -633,6 +634,43 @@
     e.target.value = '';
   });
 
+  // ---------- install ----------
+  // Chrome/Edge/Android fire beforeinstallprompt; iPhone Safari never does, so there we show a how-to instead.
+  let installEvt = null;
+  const isStandalone = () => window.matchMedia?.('(display-mode: standalone)').matches || navigator.standalone === true;
+  const isIos = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  function refreshInstallUI() {
+    $('#installBtn').hidden = isStandalone() || !(installEvt || isIos());
+  }
+  window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; refreshInstallUI(); });
+  window.addEventListener('appinstalled', () => { installEvt = null; refreshInstallUI(); toast('DayFlow installed 🎉'); });
+  window.addEventListener('pageshow', refreshInstallUI);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshInstallUI(); });
+
+  async function install() {
+    if (installEvt) {
+      const evt = installEvt;
+      installEvt = null; // the prompt can only be shown once
+      evt.prompt();
+      const { outcome } = await evt.userChoice.catch(() => ({ outcome: 'dismissed' }));
+      refreshInstallUI();
+      if (outcome !== 'accepted') toast('You can install later from the browser menu');
+      return;
+    }
+    const el = $('#sheet');
+    el.innerHTML = `<div class="sheet card">
+      <div class="sheet-title">📲 Add DayFlow to your Home Screen</div>
+      <ol class="steps">
+        <li>Tap the <b>Share</b> button <span class="share-ico" aria-hidden="true">⬆︎</span> in Safari's toolbar.</li>
+        <li>Scroll down and tap <b>Add to Home Screen</b>.</li>
+        <li>Tap <b>Add</b>. DayFlow opens full-screen from its icon and works offline.</li>
+      </ol>
+      <div class="sub">On iPhone this works from Safari (and from other browsers on iOS 16.4+). Your data stays on this phone.</div>
+      <div class="sheet-row"><span style="flex:1"></span><button type="button" class="btn primary" data-act="sheet-close">Got it</button></div>
+    </div>`;
+    el.hidden = false;
+  }
+
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#sheet').hidden) closeSheet(); });
 
   // Roll over to the new day if the app stays open past midnight
@@ -642,6 +680,7 @@
 
   save();
   render();
+  refreshInstallUI();
 
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));

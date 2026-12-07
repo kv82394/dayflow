@@ -77,6 +77,15 @@ input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1
 }
 .brand { font-weight: 700; font-size: 17px; display: flex; align-items: center; gap: 6px; }
 .logo { color: var(--accent); font-size: 20px; }
+.brand-wrap { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.install-btn {
+  border: 1px solid var(--accent); background: var(--accent-soft); color: var(--accent);
+  border-radius: 99px; padding: 4px 11px; font-size: 13px; font-weight: 700; white-space: nowrap;
+}
+.install-btn:hover { background: var(--accent); color: var(--accent-text); }
+.install-btn[hidden] { display: none; }
+.steps { margin: 4px 0; padding-left: 22px; display: grid; gap: 8px; }
+.share-ico { display: inline-grid; place-items: center; width: 20px; height: 20px; border: 1.5px solid currentColor; border-radius: 5px; font-size: 11px; vertical-align: -3px; }
 .datenav { display: flex; align-items: center; gap: 2px; }
 .icon-btn {
   width: 34px; height: 34px; border-radius: 10px; border: none; background: transparent;
@@ -305,6 +314,11 @@ h2 .link { text-transform: none; letter-spacing: 0; font-weight: 500; color: var
   .habit-foot { padding: 2px 6px 8px 10px; }
   .habit .st { font-size: 11px; }
   .habit-time { padding: 3px 7px; font-size: 11px; }
+  .topbar { padding-left: 12px; padding-right: 8px; gap: 6px; }
+  .brand { font-size: 16px; }
+  .brand-wrap { gap: 6px; }
+  .install-btn { padding: 3px 8px; font-size: 12px; }
+  .icon-btn { width: 28px; }
   .big-stats { gap: 8px; }
   .big-stats .card { padding: 12px 6px; }
   .big-stats b { font-size: 17px; white-space: nowrap; }
