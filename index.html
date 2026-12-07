@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>DayFlow</title>
+  <meta name="description" content="Daily habits, learning tracker and todos" />
+  <meta name="theme-color" content="#0f766e" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="icons/icon-192.png" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="DayFlow" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="logo">◐</span> DayFlow</div>
+    <div class="datenav" id="datenav">
+      <button class="icon-btn" data-act="prev-day" aria-label="Previous day">‹</button>
+      <button class="date-label" data-act="go-today" id="dateLabel">Today</button>
+      <button class="icon-btn" data-act="next-day" aria-label="Next day">›</button>
+    </div>
+  </header>
+
+  <main id="app">
+    <section id="view-today" class="view active"></section>
+    <section id="view-learn" class="view"></section>
+    <section id="view-todos" class="view"></section>
+    <section id="view-stats" class="view"></section>
+  </main>
+
+  <nav class="tabbar" id="tabbar">
+    <button data-tab="today" class="active"><span>☀️</span>Today</button>
+    <button data-tab="learn"><span>📚</span>Learn</button>
+    <button data-tab="todos"><span>✅</span>Todos</button>
+    <button data-tab="stats"><span>📈</span>Stats</button>
+  </nav>
+
+  <div class="toast" id="toast" role="status"></div>
+  <input type="file" id="importFile" accept="application/json" hidden />
+  <script src="app.js"></script>
+</body>
+</html>
