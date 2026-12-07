@@ -20,6 +20,7 @@
   --c-routine: #0f766e;
   --c-learn: #d97706;
   --c-other: #d3d8d2;
+  --c-screen: #e11d48;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
@@ -44,6 +45,7 @@
     --c-routine: #2dd4bf;
     --c-learn: #f59e0b;
     --c-other: #39423f;
+    --c-screen: #fb7185;
     color-scheme: dark;
   }
 }
@@ -232,6 +234,13 @@ h2 .link { text-transform: none; letter-spacing: 0; font-weight: 500; color: var
 .tf-lbl { font-size: 13px; font-weight: 600; color: var(--muted); }
 .tf-row { display: flex; gap: 6px; align-items: center; }
 .tf-row input { flex: 1; min-width: 0; padding: 7px 8px; }
+.tf.tf-screen { grid-column: 1 / -1; border-left: none; border-top: 1px solid var(--border); grid-template-columns: auto 1fr; align-items: center; gap: 12px; }
+.screen-btn {
+  width: 100%; text-align: left; border: 1px dashed var(--border); background: var(--surface-2);
+  border-radius: 10px; padding: 8px 12px; font-weight: 600; color: var(--muted);
+}
+.screen-btn:hover { border-color: var(--c-screen); color: var(--text); }
+.screen-btn.on { border-style: solid; border-color: var(--c-screen); color: var(--text); background: color-mix(in srgb, var(--c-screen) 12%, var(--surface)); }
 .tf-meta { grid-column: 1 / -1; border-top: 1px solid var(--border); padding: 10px 16px; font-size: 13px; color: var(--muted); }
 .tf-meta b { color: var(--text); }
 

@@ -103,8 +103,13 @@
     const routine = S.habits.map((h) => ({ label: `${h.emoji} ${h.name}`, min: L.hm?.[h.id] || 0, c: 'var(--c-routine)' })).filter((x) => x.min);
     const learning = S.tracks.map((t) => ({ label: `${t.emoji} ${t.name}`, min: L.m[t.id] || 0, c: 'var(--c-learn)' })).filter((x) => x.min);
     const r = routine.reduce((a, x) => a + x.min, 0), l = learning.reduce((a, x) => a + x.min, 0);
+    const scr = L.screen || 0;
+    const screen = scr ? [{ label: '📱 Screen time', min: scr, c: 'var(--c-screen)' }] : [];
     const sleep = sleepFor(d), awake = awakeSpan(d);
-    return { items: [...routine, ...learning].sort((a, b) => b.min - a.min), r, l, sleep, awake, other: awake != null ? Math.max(0, awake - r - l) : null };
+    return {
+      items: [...routine, ...learning, ...screen].sort((a, b) => b.min - a.min), r, l, scr, sleep, awake,
+      other: awake != null ? Math.max(0, awake - r - l - scr) : null,
+    };
   }
   const trackTotal = (id) => Object.values(S.log).reduce((a, l) => a + (l.m?.[id] || 0), 0);
   const trackRange = (id, from, n) => { let s = 0; for (let i = 0; i < n; i++) s += peek(addDays(from, -i)).m[id] || 0; return s; };
@@ -141,9 +146,9 @@
   }
   function breakdownHtml(d) {
     const B = dayBreakdown(d);
-    const segs = [['😴 Sleep', B.sleep || 0, 'var(--c-sleep)'], ['🧘 Routine', B.r, 'var(--c-routine)'], ['📚 Learning', B.l, 'var(--c-learn)'], ['⏳ Untracked', B.other || 0, 'var(--c-other)']]
+    const segs = [['😴 Sleep', B.sleep || 0, 'var(--c-sleep)'], ['🧘 Routine', B.r, 'var(--c-routine)'], ['📚 Learning', B.l, 'var(--c-learn)'], ['📱 Screen', B.scr, 'var(--c-screen)'], ['⏳ Untracked', B.other || 0, 'var(--c-other)']]
       .filter((s) => s[1] > 0);
-    if (!segs.length) return '<div class="empty">Log your wake-up time and tap ⏱ on a habit to see where your day goes.</div>';
+    if (!segs.length) return '<div class="empty">Log your wake-up time, screen time, and tap ⏱ on a habit to see where your day goes.</div>';
     const maxItem = Math.max(1, ...B.items.map((x) => x.min));
     const hint = B.awake == null ? 'Add your wake-up time to see your untracked hours too.'
       : !peek(d).bed && d === today() ? 'Awake time counts up to now until you log bedtime.' : '';
@@ -161,17 +166,32 @@
     if (b) b.innerHTML = breakdownHtml(ui.date);
   }
 
+  // "45", "2h", "2h 30m", "2:30", "1.5h" → minutes
+  function parseDur(s) {
+    s = String(s || '').trim().toLowerCase();
+    if (!s) return 0;
+    let m = s.match(/^(\d+):(\d{1,2})$/);
+    if (m) return +m[1] * 60 + +m[2];
+    m = s.match(/^(?:(\d+(?:\.\d+)?)\s*h(?:rs?|ours?)?)?\s*(?:(\d+)\s*m(?:ins?|inutes?)?)?$/);
+    if (m && (m[1] || m[2])) return Math.round((+m[1] || 0) * 60 + (+m[2] || 0));
+    const n = Number(s);
+    return Number.isFinite(n) ? Math.round(n) : NaN;
+  }
+
+  const SCREEN = '__screen';
   function openSheet(id) {
-    const h = S.habits.find((x) => x.id === id);
+    const isScreen = id === SCREEN;
+    const h = isScreen ? { emoji: '📱' } : S.habits.find((x) => x.id === id);
     if (!h) return;
-    const cur = peek(ui.date).hm?.[id] || '';
+    const cur = (isScreen ? peek(ui.date).screen : peek(ui.date).hm?.[id]) || '';
+    const presets = isScreen ? [15, 30, 60, 90, 120, 180, 240, 300] : [5, 10, 15, 20, 30, 45, 60, 90];
     const el = $('#sheet');
     el.innerHTML = `<form class="sheet card" data-form="habit-time" data-id="${id}">
-      <div class="sheet-title">${h.emoji} How long did you do ${esc(h.name)}?</div>
-      <div class="sub">${esc(dateLabel(ui.date))}${cur ? ` · logged ${mins(cur)}` : ''}</div>
-      <div class="chips">${[5, 10, 15, 20, 30, 45, 60, 90].map((n) => `<button type="button" class="chip ${cur == n ? 'on' : ''}" data-act="sheet-chip" data-id="${id}" data-n="${n}">${mins(n)}</button>`).join('')}</div>
+      <div class="sheet-title">${h.emoji} ${isScreen ? 'How much screen time?' : `How long did you do ${esc(h.name)}?`}</div>
+      <div class="sub">${esc(dateLabel(ui.date))}${cur ? ` · logged ${mins(cur)}` : ''}${isScreen ? ' · check your phone\'s Screen Time / Digital Wellbeing' : ''}</div>
+      <div class="chips">${presets.map((n) => `<button type="button" class="chip ${cur == n ? 'on' : ''}" data-act="sheet-chip" data-id="${id}" data-n="${n}">${mins(n)}</button>`).join('')}</div>
       <div class="sheet-row">
-        <input type="number" id="sheetMin" name="min" min="0" max="900" inputmode="numeric" placeholder="Or type minutes" value="${cur}" />
+        <input type="text" id="sheetMin" name="min" inputmode="text" autocomplete="off" placeholder="Or type e.g. 45 or 2h 30m" value="${cur ? mins(cur) : ''}" />
         <button class="btn primary">Save</button>
       </div>
       <div class="sheet-row">
@@ -185,6 +205,12 @@
   const closeSheet = () => { const el = $('#sheet'); el.hidden = true; el.innerHTML = ''; };
   function setHabitTime(id, n) {
     const L = day(ui.date);
+    if (id === SCREEN) {
+      if (n > 0) L.screen = n; else delete L.screen;
+      closeSheet(); commit();
+      if (n > 0) toast(`Screen time: ${mins(n)} logged`);
+      return;
+    }
     L.hm ||= {};
     if (n > 0) { L.hm[id] = n; L.h[id] = 1; } else delete L.hm[id];
     closeSheet(); commit();
@@ -223,10 +249,14 @@
         </div>
       </div>
 
-      <h2>Sleep & wake</h2>
+      <h2>Sleep, wake & screen</h2>
       <div class="card time-card">
         ${timeField('wake', '☀️', 'Woke up')}
         ${timeField('bed', '🌙', 'Went to bed')}
+        <div class="tf tf-screen">
+          <span class="tf-lbl">📱 Screen time</span>
+          <span class="tf-row"><button class="screen-btn ${L.screen ? 'on' : ''}" data-act="screen-time">${L.screen ? `📱 ${mins(L.screen)} · edit` : '+ Add screen time'}</button></span>
+        </div>
         <div class="tf-meta" id="sleepMeta">${sleepMetaHtml(d)}</div>
       </div>
 
@@ -372,6 +402,7 @@
     const avgSleep = avg(week.map(sleepFor).filter((x) => x != null));
     const avgWake = avg(week.map((d) => toMin(peek(d).wake)).filter((x) => x != null));
     const avgBed = avg(week.map(bedAbs).filter((x) => x != null));
+    const avgScreen = avg(week.map((d) => peek(d).screen).filter((x) => x > 0));
     const routineWeek = week.reduce((a, d) => a + S.habits.reduce((b, h) => b + (peek(d).hm?.[h.id] || 0), 0), 0);
 
     // Stacked 7-day bar chart. segs(d) → [{min, color, name}]
@@ -397,6 +428,22 @@
         <div class="card"><b>${avgSleep != null ? mins(Math.round(avgSleep)) : '—'}</b><span>😴 avg sleep · 7d</span></div>
         <div class="card"><b>${avgWake != null ? clock(avgWake) : '—'}</b><span>☀️ avg wake-up</span></div>
         <div class="card"><b>${avgBed != null ? clock(avgBed) : '—'}</b><span>🌙 avg bedtime</span></div>
+      </div>
+
+      <h2>Your days · last 7 days <span class="h-note">${avgScreen != null ? `📱 avg ${mins(Math.round(avgScreen))}/day` : 'log 📱 screen time on Today'}</span></h2>
+      <div class="card">
+        ${stackChart((d) => {
+          const B = dayBreakdown(d);
+          return [
+            { min: B.sleep || 0, color: 'var(--c-sleep)', name: 'Sleep' },
+            { min: B.r, color: 'var(--c-routine)', name: 'Routine' },
+            { min: B.l, color: 'var(--c-learn)', name: 'Learning' },
+            { min: B.scr, color: 'var(--c-screen)', name: 'Screen' },
+            { min: B.other || 0, color: 'var(--c-other)', name: 'Untracked' },
+          ];
+        }, 960, (d) => { const s = peek(d).screen; return s ? '📱' + mins(s).replace(' ', '') : ''; })}
+        <div class="legend">${[['Sleep', 'sleep'], ['Routine', 'routine'], ['Learning', 'learn'], ['Screen', 'screen'], ['Untracked', 'other']]
+          .map(([n, c]) => `<span><i style="background:var(--c-${c})"></i>${n}</span>`).join('')}</div>
       </div>
 
       <h2>Sleep · last 7 days <span class="h-note">wake-up below</span></h2>
@@ -496,6 +543,7 @@
         break;
       }
       case 'habit-time': openSheet(id); break;
+      case 'screen-time': openSheet(SCREEN); break;
       case 'sheet-chip': setHabitTime(id, Number(el.dataset.n)); break;
       case 'sheet-clear': setHabitTime(id, 0); break;
       case 'sheet-close': closeSheet(); break;
@@ -540,7 +588,12 @@
     if (!f) return;
     e.preventDefault();
     const v = Object.fromEntries(new FormData(f));
-    if (f.dataset.form === 'habit-time') { setHabitTime(f.dataset.id, Math.max(0, Math.round(Number(v.min) || 0))); return; }
+    if (f.dataset.form === 'habit-time') {
+      const n = parseDur(v.min);
+      if (Number.isNaN(n) || n > 1440) { toast('Try something like 45, 2h or 2h 30m'); return; }
+      setHabitTime(f.dataset.id, Math.max(0, n));
+      return;
+    }
     switch (f.dataset.form) {
       case 'quick-todo': if (v.text.trim()) S.todos.push({ id: uid(), text: v.text.trim(), due: ui.date, done: false, created: Date.now() }); break;
       case 'todo': if (v.text.trim()) S.todos.push({ id: uid(), text: v.text.trim(), due: v.due || null, track: v.track || null, prio: v.prio, done: false, created: Date.now() }); break;
